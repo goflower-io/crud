@@ -10,7 +10,6 @@ import (
 	"strings"
 
   {{if .ImportTime}}
-  "time"
 	"google.golang.org/protobuf/types/known/timestamppb"
   {{end}}
 	"{{.RelativePath}}/crud"
@@ -21,7 +20,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	{{- if .PrimaryKey}}
 	"google.golang.org/protobuf/types/known/emptypb"
+	{{- end}}
 
 )
 {{ $pkgName := .PackageName}}
@@ -39,7 +40,7 @@ type IValidate{{.GoTableName}} interface {
 
 // Create{{.GoTableName}} Create{{.GoTableName}}
 func (s *{{.GoTableName}}ServiceImpl) Create{{.GoTableName}}(ctx context.Context, req *api.{{.GoTableName}}) (*api.{{.GoTableName}}, error) {
-	if checker, ok := interface{}(s).(IValidate{{.GoTableName}}); ok {
+	if checker, ok := any(s).(IValidate{{.GoTableName}}); ok {
 		if err := checker.Validate{{.GoTableName}}(req); err != nil {
 			return nil, err
 		}
@@ -55,7 +56,7 @@ func (s *{{.GoTableName}}ServiceImpl) Create{{.GoTableName}}(ctx context.Context
 				{{- end}}
 			{{- else}}
 				{{- if eq .IsDefaultCurrentTimestamp true}}	
-					{{$field.GoColumnName}}:time.Now(),
+					{{$field.GoColumnName}}:timestamppb.Now().AsTime(),
 				{{- else }}
 					{{$field.GoColumnName}}:req.Get{{$field.GoColumnName}}().AsTime(),
         {{- end}}
@@ -71,6 +72,7 @@ func (s *{{.GoTableName}}ServiceImpl) Create{{.GoTableName}}(ctx context.Context
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	// query after create and return
+{{- if .PrimaryKey}}
 	a2, err := s.Client.Master.{{.GoTableName}}.
 		Find().
 		Where(
@@ -81,8 +83,12 @@ func (s *{{.GoTableName}}ServiceImpl) Create{{.GoTableName}}(ctx context.Context
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	return convert{{.GoTableName}}(a2), nil
+{{- else}}
+	return convert{{.GoTableName}}(a), nil
+{{- end}}
 }
 
+{{- if .PrimaryKey}}
 // Delete{{.GoTableName}} Delete{{.GoTableName}}
 func (s *{{.GoTableName}}ServiceImpl) Delete{{.GoTableName}}(ctx context.Context, req *api.{{.GoTableName}}{{.PrimaryKey.GoColumnName}}) (*emptypb.Empty, error) {
 	_, err := s.Client.{{.GoTableName}}.
@@ -96,10 +102,11 @@ func (s *{{.GoTableName}}ServiceImpl) Delete{{.GoTableName}}(ctx context.Context
 	}
 	return &emptypb.Empty{}, nil
 }
+{{- end}}
 
 // Update{{.PackageName}} Update{{.GoTableName}}
 func (s *{{.GoTableName}}ServiceImpl) Update{{.GoTableName}}(ctx context.Context, req *api.Update{{.GoTableName}}Req) (*api.{{.GoTableName}}, error) {
-	if checker, ok := interface{}(s).(IValidate{{.GoTableName}}); ok {
+	if checker, ok := any(s).(IValidate{{.GoTableName}}); ok {
 		if err := checker.Validate{{.GoTableName}}(req.{{.GoTableName}}); err != nil {
 			return nil, err
 		}
@@ -123,6 +130,7 @@ func (s *{{.GoTableName}}ServiceImpl) Update{{.GoTableName}}(ctx context.Context
 		{{- end}}  
 		}
 	}
+{{- if .PrimaryKey}}
 	_, err := update.
 		Where(
 			{{.PackageName}}.{{.PrimaryKey.GoColumnName}}Op.EQ(req.Get{{.GoTableName}}().Get{{.PrimaryKey.GoColumnName}}()),
@@ -143,7 +151,14 @@ func (s *{{.GoTableName}}ServiceImpl) Update{{.GoTableName}}(ctx context.Context
 	}
 	return convert{{.GoTableName}}(a), nil
 }
+{{- else}}
+	// Tables without a primary key cannot address a single row, so the
+	// generated update is rejected instead of writing an unconstrained UPDATE.
+	return nil, status.Error(codes.FailedPrecondition, "table {{.TableName}} has no primary key: update is not supported")
+}
+{{- end}}
 
+{{- if .PrimaryKey}}
 // Get{{.GoTableName}} Get{{.GoTableName}}
 func (s *{{.GoTableName}}ServiceImpl) Get{{.GoTableName}}(ctx context.Context, req *api.{{.GoTableName}}{{.PrimaryKey.GoColumnName}}) (*api.{{.GoTableName}}, error) {
 	a, err := s.Client.{{.GoTableName}}.
@@ -157,6 +172,7 @@ func (s *{{.GoTableName}}ServiceImpl) Get{{.GoTableName}}(ctx context.Context, r
 	}
 	return convert{{.GoTableName}}(a), nil
 }
+{{- end}}
 
 // List{{.GoTableName}}s List{{.GoTableName}}s
 func (s *{{.GoTableName}}ServiceImpl) List{{.GoTableName}}s(ctx context.Context, req *api.List{{.GoTableName}}sReq) (*api.List{{.GoTableName}}sResp, error) {
@@ -251,12 +267,19 @@ func (s *{{.GoTableName}}ServiceImpl) List{{.GoTableName}}sMore(ctx context.Cont
 	orderbys := cursor.GetOrderbys()
 	filters := cursor.GetFilters()
 	if firstPage {
+{{- if .PrimaryKey}}
 		orderbyHasPrimeKey := slices.ContainsFunc(orderbys, func(o *api.{{.GoTableName}}OrderBy) bool {
 			return o.GetField() == api.{{.GoTableName}}Field_{{.GoTableName}}_{{.PrimaryKey.ColumnName}}
 		})
 		if !orderbyHasPrimeKey {
 			orderbys = append(orderbys, &api.{{.GoTableName}}OrderBy{Field: api.{{.GoTableName}}Field_{{.GoTableName}}_{{.PrimaryKey.ColumnName}}, Desc: true})
 		}
+{{- else}}
+		// No primary key: fall back to the first column as the stable cursor key.
+		if len(orderbys) == 0 {
+			orderbys = append(orderbys, &api.{{.GoTableName}}OrderBy{Field: api.{{.GoTableName}}Field_{{.GoTableName}}_{{(index .Fields 0).ColumnName}}, Desc: true})
+		}
+{{- end}}
 
 		if len(selectFields) != 0 {
 			for _, v := range orderbys {

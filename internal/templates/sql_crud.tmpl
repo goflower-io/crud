@@ -10,6 +10,9 @@ import (
     "slices"
     "github.com/goflower-io/xsql"
 	"github.com/goflower-io/xsql/dialect"
+{{- if .HasPostgresArray}}
+	"github.com/goflower-io/xsql/postgres"
+{{- end}}
 )
 
 {{ $table := .}}
@@ -59,13 +62,13 @@ func (a *{{.GoTableName}}) IsNil() bool {
 
 func (u *{{.GoTableName}}) ScanDst(aa any, columns []string) []any {
 	if a, ok := aa.(*{{.GoTableName}}); ok {
-		dst := make([]interface{}, 0, len(columns))
+		dst := make([]any, 0, len(columns))
 		for _, v := range columns {
 			switch v {
 			{{- range .Fields}}
    			case {{.GoColumnName}}:
          {{- if .IsPostgresArray}}
-			    dst = append(dst , xsql.PgxMap().SQLScanner(&a.{{.GoColumnName}}))
+			    dst = append(dst , postgres.PgxMap().SQLScanner(&a.{{.GoColumnName}}))
           {{- else}}
           dst = append(dst, &a.{{.GoColumnName}})
     		 {{- end}}
@@ -82,7 +85,7 @@ func (a *{{.GoTableName}}) Values() []any {
 	if a.IsNil() {
 		return []any{}
 	}
-	return []interface{}{ {{ sqltool .  "goinfieldcolbulk"}} }
+	return []any{ {{ sqltool .  "goinfieldcolbulk"}} }
 }
 func (a *{{.GoTableName}}) GetAutoIncrPk()  (int64,string) {
 	{{if .PrimaryKey}}
@@ -187,7 +190,7 @@ type Updater struct {
 	{{$c4:=not .IsPrimaryKey}}
 	{{if and $c3 $c4}}
 		{{if isnumber .GoColumnType}}
-			func (u *Updater) Add{{ .GoColumnName }} (arg  interface{}) *Updater {
+			func (u *Updater) Add{{ .GoColumnName }} (arg any) *Updater {
 				u.Add({{ .GoColumnName }} , arg)
 				return u
 			}

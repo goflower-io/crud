@@ -11,6 +11,9 @@ type Table struct {
 	GenerateWhereCol []*Column // GenerateWhereCol 生成where字段比较方法的列
 	PrimaryKey       *Column   // primary_key column
 	ImportTime       bool      // is need import time
+	// HasPostgresArray reports whether any column is a PostgreSQL array. The
+	// generated model then imports the postgres driver package to scan values.
+	HasPostgresArray bool
 	RelativePath     string
 	Protopkg         string
 	Dialect          string // mysql postgres sqlite3

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"log"
 	"os"
 	"strings"
@@ -13,23 +14,41 @@ import (
 	"github.com/pingcap/parser/types"
 )
 
+// errNoColumns is returned when a DDL statement yields no usable columns.
+var errNoColumns = errors.New("schema or table not exist")
+
+// MysqlTable parses a MySQL/MariaDB CREATE TABLE DDL file into a *Table.
+// Parse failures are fatal; use MysqlTableE when the caller needs to handle
+// errors programmatically (for example in tests).
 func MysqlTable(db, path, relative string, dialect string) *Table {
-	sql, err := os.ReadFile(path)
+	tbl, err := MysqlTableE(db, path, relative, dialect)
 	if err != nil {
 		log.Fatal(err)
+	}
+	return tbl
+}
+
+// MysqlTableE is the error-returning variant of MysqlTable.
+func MysqlTableE(db, path, relative string, dialect string) (*Table, error) {
+	sql, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
 	annotations := GetColumnAnnotations(string(sql))
 	p, _, err := parser.New().Parse(string(sql), "", "")
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
+	}
+	if len(p) == 0 {
+		return nil, errors.New("empty SQL file: not a DDL statement")
 	}
 	stmt, ok := p[0].(*ast.CreateTableStmt)
 	if !ok {
-		log.Fatal("please check sql file statement is DDL")
+		return nil, errors.New("please check sql file statement is DDL")
 	}
 	var buf strings.Builder
 	if err = stmt.Restore(format.NewRestoreCtx(format.DefaultRestoreFlags, &buf)); err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	tableName := stmt.Table.Name.String()
 
@@ -43,14 +62,14 @@ func MysqlTable(db, path, relative string, dialect string) *Table {
 	}
 	columns, err := MysqlColumn(stmt, annotations)
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	if len(columns) <= 0 {
-		log.Fatal("schema or table not exist")
+		return nil, errNoColumns
 	}
 	mytable.Fields = columns
 	for _, v := range columns {
-		if v.IsPrimaryKey {
+		if v.IsPrimaryKey && mytable.PrimaryKey == nil {
 			mytable.PrimaryKey = v
 		}
 		if v.GoColumnType == "time.Time" {
@@ -61,7 +80,7 @@ func MysqlTable(db, path, relative string, dialect string) *Table {
 
 	mytable.GenerateWhereCol = mytable.Fields
 	mytable.RelativePath = relative
-	return mytable
+	return mytable, nil
 }
 
 func MysqlColumn(ddl *ast.CreateTableStmt, annotations map[string]*ColumnAnnotation) ([]*Column, error) {
@@ -97,6 +116,11 @@ func MysqlColumn(ddl *ast.CreateTableStmt, annotations map[string]*ColumnAnnotat
 			}
 		}
 		columnType := types.TypeToStr(v.Tp.Tp, v.Tp.Charset)
+		// BOOL/BOOLEAN are aliases for TINYINT(1); the parser normalises them to
+		// "tinyint", so recover the boolean intent from the declared width.
+		if columnType == "tinyint" && v.Tp.Flen == 1 {
+			columnType = "bool"
+		}
 		c := &Column{
 			OrdinalPosition:           k,
 			ColumnName:                v.Name.Name.L,
@@ -136,7 +160,7 @@ func MysqlColumn(ddl *ast.CreateTableStmt, annotations map[string]*ColumnAnnotat
 	for _, v := range ddl.Constraints {
 		if v.Tp == ast.ConstraintPrimaryKey {
 			if len(v.Keys) > 1 {
-				log.Fatal("primary key is not single column")
+				return nil, errors.New("primary key is not single column")
 			}
 			primaryKey = v.Keys[0].Column.Name.String()
 		}

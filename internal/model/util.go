@@ -113,6 +113,23 @@ func SQLTool(t *Table, flag string) string {
 	return strings.Join(ns, ",")
 }
 
+// normalizeIntType widens every integer Go type to int64, keeping an optional
+// "[]" prefix for slice types. This mirrors the generator's convention that all
+// integer columns are represented as 64-bit values.
+func normalizeIntType(goType string) string {
+	prefix, base := "", goType
+	if strings.HasPrefix(base, "[]") {
+		prefix, base = "[]", strings.TrimPrefix(base, "[]")
+	}
+	switch base {
+	case "int", "int8", "int16", "int32", "int64":
+		return prefix + "int64"
+	case "uint", "uint8", "uint16", "uint32", "uint64":
+		return prefix + "uint64"
+	}
+	return goType
+}
+
 func IsNumber(arg string) bool {
 	switch arg {
 	case "int8", "int16", "int", "int32", "int64",

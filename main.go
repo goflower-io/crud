@@ -22,15 +22,6 @@ var protoTmpl []byte
 //go:embed "internal/templates/service.tmpl"
 var serviceTmpl []byte
 
-//go:embed "internal/templates/http.tmpl"
-var httpTmpl []byte
-
-//go:embed "internal/templates/view.tmpl"
-var viewTmpl []byte
-
-//go:embed "internal/templates/view_daisy.tmpl"
-var viewDaisyTmpl []byte
-
 //go:embed "internal/templates/client.tmpl"
 var clientGenericTmpl []byte
 
@@ -41,11 +32,9 @@ var (
 	database     string
 	path         string
 	service      bool
-	httpHandler  bool
 	protopkg     string
 	dialect      string
 	sqliteDriver string
-	ui           string
 )
 
 const defaultDir = "crud"
@@ -57,13 +46,7 @@ func init() {
 		&service,
 		"service",
 		false,
-		"-service  generate gRPC proto, service implementation, HTTP handler, and templ views",
-	)
-	flag.BoolVar(
-		&httpHandler,
-		"http",
-		false,
-		"-http  generate HTTP handler (service/[name].http.go) and templ views (views/[name].templ)",
+		"-service  generate gRPC proto and service implementation",
 	)
 	flag.StringVar(&protopkg, "protopkg", "", "-protopkg  proto package field value")
 	flag.StringVar(
@@ -78,7 +61,6 @@ func init() {
 		"ncruces",
 		"-sqlite  sqlite driver used when -dialect=sqlite3: ncruces | mattn | modernc, default ncruces ",
 	)
-	flag.StringVar(&ui, "ui", "", "-ui daisy  use DaisyUI + TailwindCSS view template")
 }
 
 func main() {
@@ -198,10 +180,6 @@ func generateFiles(tableObj *model.Table) {
 	if service {
 		generateService(tableObj)
 	}
-	if httpHandler {
-		generateHTTP(tableObj)
-		generateView(tableObj)
-	}
 }
 
 func generateService(tableObj *model.Table) {
@@ -234,29 +212,6 @@ func generateService(tableObj *model.Table) {
 	}
 
 	generateFile(filepath.Join("service", pkgName+".service.go"), string(serviceTmpl), f, tableObj)
-	if httpHandler {
-		generateHTTP(tableObj)
-		generateView(tableObj)
-	}
-}
-
-// generateHTTP writes service/[name].http.go from http.tmpl.
-func generateHTTP(tableObj *model.Table) {
-	os.Mkdir(filepath.Join("service"), os.ModePerm)
-	pkgName := tableObj.PackageName
-	generateFile(filepath.Join("service", pkgName+".http.go"), string(httpTmpl), f, tableObj)
-}
-
-// generateView writes views/[name].templ from view.tmpl (or view_daisy.tmpl with -ui daisy).
-// Run `templ generate` afterwards to produce the compiled *_templ.go file.
-func generateView(tableObj *model.Table) {
-	os.Mkdir(filepath.Join("views"), os.ModePerm)
-	pkgName := tableObj.PackageName
-	tmpl := viewTmpl
-	if ui == "daisy" {
-		tmpl = viewDaisyTmpl
-	}
-	generateFile(filepath.Join("views", pkgName+".templ"), string(tmpl), f, tableObj)
 }
 
 func generateFile(filename, tmpl string, f template.FuncMap, data interface{}) {
@@ -270,7 +225,6 @@ func generateFile(filename, tmpl string, f template.FuncMap, data interface{}) {
 	}
 
 	result := bs.Bytes()
-	// Only run go/format on .go files; .templ files have their own formatter.
 	if strings.HasSuffix(filename, ".go") {
 		if result, err = format.Source(bs.Bytes()); err != nil {
 			log.Fatal(err)

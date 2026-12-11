@@ -13,9 +13,13 @@ import "google/protobuf/timestamp.proto";
 {{end}}
 service {{.GoTableName}}Service { 
     rpc Create{{.GoTableName}}({{.GoTableName}})returns({{.GoTableName}});
+{{- if .PrimaryKey}}
     rpc Delete{{.GoTableName}}({{.GoTableName}}{{.PrimaryKey.GoColumnName}})returns(google.protobuf.Empty);
+{{- end}}
     rpc Update{{.GoTableName}}(Update{{.GoTableName}}Req)returns({{.GoTableName}});
+{{- if .PrimaryKey}}
     rpc Get{{.GoTableName}}({{.GoTableName}}{{.PrimaryKey.GoColumnName}})returns({{.GoTableName}});
+{{- end}}
     rpc List{{.GoTableName}}s(List{{.GoTableName}}sReq)returns(List{{.GoTableName}}sResp);
     rpc List{{.GoTableName}}sMore(List{{.GoTableName}}sMoreReq)returns(List{{.GoTableName}}sMoreResp);
 }
@@ -35,9 +39,11 @@ enum {{.GoTableName}}Field{
 {{- end}}   
 }
 
+{{- if .PrimaryKey}}
 message {{.GoTableName}}{{.PrimaryKey.GoColumnName}}{
     {{.PrimaryKey.ProtoType}} {{.PrimaryKey.ColumnName}} = 1 ; 
 }
+{{- end}}
 
 message Update{{.GoTableName}}Req{
     {{.GoTableName}} {{.TableName}} = 1 ;

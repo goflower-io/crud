@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"log"
 	"os"
 	"strings"
@@ -8,20 +9,32 @@ import (
 	"github.com/rqlite/sql"
 )
 
+// Sqlite3Table parses a SQLite3 CREATE TABLE DDL file into a *Table.
+// Parse failures are fatal; use Sqlite3TableE when the caller needs to handle
+// errors programmatically (for example in tests).
 func Sqlite3Table(db, path, relative string, dialect string) *Table {
-	sqlstr, err := os.ReadFile(path)
+	tbl, err := Sqlite3TableE(db, path, relative, dialect)
 	if err != nil {
 		log.Fatal(err)
+	}
+	return tbl
+}
+
+// Sqlite3TableE is the error-returning variant of Sqlite3Table.
+func Sqlite3TableE(db, path, relative string, dialect string) (*Table, error) {
+	sqlstr, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
 	annotations := GetColumnAnnotations(string(sqlstr))
 	p := sql.NewParser(strings.NewReader(string(sqlstr)))
 	st, err := p.ParseStatement()
 	if err != nil {
-		log.Fatalln(err)
+		return nil, err
 	}
 	ct, ok := st.(*sql.CreateTableStatement)
 	if !ok {
-		log.Fatalln("not a CreateTableStatement")
+		return nil, errors.New("not a CreateTableStatement")
 	}
 	tableName := ct.Name.Name
 	gotableName := GoCamelCase(ct.Name.Name)
@@ -34,14 +47,14 @@ func Sqlite3Table(db, path, relative string, dialect string) *Table {
 	}
 	columns, err := Sqlite3Column(ct, annotations)
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	if len(columns) <= 0 {
-		log.Fatal("schema or table not exist")
+		return nil, errNoColumns
 	}
 	mytable.Fields = columns
 	for _, v := range columns {
-		if v.IsPrimaryKey {
+		if v.IsPrimaryKey && mytable.PrimaryKey == nil {
 			mytable.PrimaryKey = v
 		}
 		if v.GoColumnType == "time.Time" {
@@ -52,7 +65,7 @@ func Sqlite3Table(db, path, relative string, dialect string) *Table {
 
 	mytable.GenerateWhereCol = mytable.Fields
 	mytable.RelativePath = relative
-	return mytable
+	return mytable, nil
 }
 
 func Sqlite3Column(ddl *sql.CreateTableStatement, annotations map[string]*ColumnAnnotation) ([]*Column, error) {
@@ -73,7 +86,7 @@ func Sqlite3Column(ddl *sql.CreateTableStatement, annotations map[string]*Column
 
 		}
 		columnType := v.Type.String()
-		if primaryKey && strings.Contains(columnType, "integer") {
+		if primaryKey && isSqliteRowIDType(columnType) {
 			autoIncrement = true
 		}
 		c := &Column{
@@ -117,7 +130,7 @@ func Sqlite3Column(ddl *sql.CreateTableStatement, annotations map[string]*Column
 	for _, v := range ddl.Constraints {
 		if x, ok := v.(*sql.PrimaryKeyConstraint); ok {
 			if len(x.Columns) > 1 {
-				log.Fatal("primary key is not single column")
+				return nil, errors.New("primary key is not single column")
 			}
 			primaryKey = x.Columns[0].Name
 		}
@@ -125,7 +138,7 @@ func Sqlite3Column(ddl *sql.CreateTableStatement, annotations map[string]*Column
 	for _, v := range res {
 		if v.ColumnName == primaryKey {
 			v.IsPrimaryKey = true
-			if strings.Contains(v.DataType, "integer") {
+			if isSqliteRowIDType(v.DataType) {
 				v.IsAutoIncrment = true
 			}
 		}
@@ -134,14 +147,29 @@ func Sqlite3Column(ddl *sql.CreateTableStatement, annotations map[string]*Column
 	return res, nil
 }
 
+// isSqliteRowIDType reports whether a SQLite declared type is eligible to be a
+// rowid alias (an auto-incrementing integer primary key).
+//
+// SQLite type names are case-insensitive and the exact form matters: a column
+// declared INTEGER (or INT) and used as the single-column PRIMARY KEY becomes an
+// alias for the implicit rowid and therefore auto-increments. Other integer-ish
+// spellings such as BIGINT or INT(11) do not qualify.
+func isSqliteRowIDType(declaredType string) bool {
+	switch strings.ToUpper(strings.TrimSpace(declaredType)) {
+	case "INTEGER", "INT":
+		return true
+	}
+	return false
+}
+
 func Sqlite3ToGoFieldType(dt string) (string, int) {
 	var typ string
 	var gtp int
-	switch strings.ToLower(dt) {
+	switch strings.ToLower(strings.TrimSpace(dt)) {
 	case "text":
 		typ = "string"
 		gtp = bigtypeCompareString
-	case "integer":
+	case "integer", "int":
 		typ = "int64"
 		gtp = bigtypeCompare
 	case "real":

@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	pg_query "github.com/pganalyze/pg_query_go/v6"
 	"github.com/pingcap/parser"
 	"github.com/pingcap/parser/ast"
 	_ "github.com/pingcap/parser/test_driver"
 	"github.com/rqlite/sql"
+	pgquery "github.com/wasilibs/go-pgquery"
 )
 
 func TestGetColumnComment(t *testing.T) {
@@ -76,7 +76,7 @@ func TestSqliteParse(t *testing.T) {
 }
 
 func TestPgParse(t *testing.T) {
-	x, err := pg_query.Parse(user_table_pg)
+	x, err := pgquery.Parse(user_table_pg)
 	if err != nil {
 		panic(err)
 	}
